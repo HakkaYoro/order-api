@@ -1,28 +1,36 @@
-import { NotFoundException } from "@nestjs/common";
+import { NotFoundException, NotImplementedException } from "@nestjs/common";
 import { Test, type TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OrderDelNegocio } from "./domain/entities/order.entity";
 import { Clientes } from "./entities/clientes.entity";
-import { Order } from "./entities/order.entity";
 import { OrdersService } from "./orders.service";
 
 describe("OrdersService", () => {
 	let service: OrdersService;
-	let repo: { find: any; findOneBy: any; save: any; create: any; remove: any };
-
+	let ordersRepo: {
+		buscarPorId: any;
+		guardar: any;
+		buscarTodos: any;
+		eliminar: any;
+	};
+	let clientesRepo: { findOneBy: any; save: any };
 	beforeEach(async () => {
-		repo = {
-			find: vi.fn(),
+		ordersRepo = {
+			buscarPorId: vi.fn(),
+			guardar: vi.fn(),
+			buscarTodos: vi.fn(),
+			eliminar: vi.fn(),
+		};
+		clientesRepo = {
 			findOneBy: vi.fn(),
 			save: vi.fn(),
-			create: vi.fn(),
-			remove: vi.fn(),
 		};
 		const module: TestingModule = await Test.createTestingModule({
 			providers: [
 				OrdersService,
-				{ provide: getRepositoryToken(Order), useValue: repo },
-				{ provide: getRepositoryToken(Clientes), useValue: repo },
+				{ provide: "OrdersRepository", useValue: ordersRepo },
+				{ provide: getRepositoryToken(Clientes), useValue: clientesRepo },
 			],
 		}).compile();
 		service = module.get<OrdersService>(OrdersService);
@@ -33,122 +41,61 @@ describe("OrdersService", () => {
 	});
 
 	it.todo("create: el PRIMER pedido creado tiene id 1; el segundo tiene id 2.");
-	it.todo("create: devuelve el pedido creado con cliente, item, cantidad, precio e id.");
-	it("findAll: devuelve exactamente los pedidos creados (0 al inicio, 2 tras crear 2).", async () => {
-		repo.find.mockResolvedValueOnce([]);
+
+	it("create: clientesRepo trae cliente → guardar recibe precio 250 y cantidad 6.", async () => {
+		clientesRepo.findOneBy.mockResolvedValueOnce({
+			id: 5,
+			nomCompleto: "Remilia Scarlet",
+		});
+		await service.create({
+			cliente: { id: 5, nomCompleto: "Remilia Scarlet" },
+			item: "Bolsa de Arroz",
+			cantidad: 6,
+			precioUnitarioCentavos: 250,
+		});
+		expect(ordersRepo.guardar).toHaveBeenCalledTimes(1);
+		const guardado = ordersRepo.guardar.mock.calls[0][0];
+		expect(guardado.precioUnitarioCentavos).toBe(250);
+		expect(guardado.cantidad.value).toBe(6);
+	});
+
+	it("findAll: buscarTodos devuelve [] → findAll devuelve 0.", async () => {
+		ordersRepo.buscarTodos.mockResolvedValueOnce([]);
 		expect(await service.findAll()).toHaveLength(0);
-		repo.save
-			.mockResolvedValueOnce({
-				id: 1,
-				cliente: "Reimu Hakurei",
-				item: "Bolsa de Arroz",
-				cantidad: 6,
-			})
-			.mockResolvedValueOnce({
-				id: 2,
-				cliente: "Marisa Kirisame",
-				item: "Grimorios de Patchy",
-				cantidad: 5,
-			});
-		const pedido1 = await service.create({
-			cliente: { nomCompleto: "Reimu Hakurei" },
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-			precioUnitarioCentavos: 0,
-		});
-		const pedido2 = await service.create({
-			cliente: { nomCompleto: "Marisa Kirisame" },
-			item: "Grimorios de Patchy",
-			cantidad: 5,
-			precioUnitarioCentavos: 0,
-		});
-
-		repo.find.mockResolvedValueOnce([pedido1, pedido2]);
-		expect(await service.findAll()).toHaveLength(2);
 	});
+
 	it("findOne: con un id existente → devuelve ese pedido.", async () => {
-		repo.findOneBy.mockResolvedValueOnce({
-			id: 1,
-			cliente: "Reimu Hakurei",
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-		});
-
-		const pedido1 = await service.create({
-			cliente: { nomCompleto: "Reimu Hakurei" },
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-			precioUnitarioCentavos: 0,
-		});
-		expect(await service.findOne(1)).toEqual({
-			id: 1,
-			cliente: "Reimu Hakurei",
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-		});
+		const pedido = OrderDelNegocio.crear(6, 250);
+		ordersRepo.buscarPorId.mockResolvedValueOnce(pedido);
+		expect(await service.findOne(1)).toEqual(pedido);
 	});
-	// Leyendo docs resolví este.
-	it("findOne: con un id que NO existe.", async () => {
-		repo.findOneBy.mockResolvedValueOnce(undefined);
 
+	it("findOne: con un id que NO existe.", async () => {
+		ordersRepo.buscarPorId.mockResolvedValueOnce(null);
 		await expect(service.findOne(67)).rejects.toThrow(
 			new NotFoundException(`No existe el item con ID 67... Baka!`),
 		);
 	});
-	it("update: cambia SOLO el campo enviado (cantidad) y conserva los otros (cliente, item intactos).", async () => {
-		const pedido = {
-			id: 1,
-			cliente: "Reimu Hakurei",
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-		};
-		repo.findOneBy.mockResolvedValueOnce(pedido);
-		repo.save.mockResolvedValueOnce({ ...pedido, cantidad: 5 });
 
-		expect(await service.update(1, { cantidad: 5 })).toEqual({
-			id: 1,
-			cliente: "Reimu Hakurei",
-			item: "Bolsa de Arroz",
-			cantidad: 5,
-		});
-	});
-	it("update: id inexistente → lanza (misma familia del 404).", async () => {
-		repo.findOneBy.mockResolvedValueOnce(undefined);
-		await expect(service.update(1, { cantidad: 5 })).rejects.toThrow(
-			new NotFoundException(`No existe el item con ID 1... Baka!`),
-		);
-	});
-	it("remove: el pedido deja de estar en findAll después de borrarlo.", async () => {
-		const pedido = {
-			id: 1,
-			cliente: "Reimu Hakurei",
-			item: "Bolsa de Arroz",
-			cantidad: 6,
-		};
-
-		const pedidos = [pedido];
-
-		repo.findOneBy.mockImplementation(async ({ id }: { id: number }) =>
-			pedidos.find((pedido) => pedido.id === id),
-		);
-		repo.find.mockImplementation(async () => pedidos);
-		repo.remove.mockImplementation(async (pedido: (typeof pedidos)[number]) => {
-			const index = pedidos.indexOf(pedido);
-			pedidos.splice(index, 1);
-			return pedido;
-		});
-
+	it("remove: con un pedido → resuelve el mensaje y eliminar fue llamada con 1.", async () => {
+		ordersRepo.buscarPorId.mockResolvedValueOnce(OrderDelNegocio.crear(6, 250));
 		await expect(service.remove(1)).resolves.toEqual({
 			message: "Eliminado satisfactoriamente el item con ID 1!",
 		});
-
-		expect(repo.remove).toHaveBeenCalledWith(pedido);
-		await expect(service.findAll()).resolves.toEqual([]);
+		expect(ordersRepo.eliminar).toHaveBeenCalledWith(1);
 	});
-	it("remove: id inexistente → lanza.", async () => {
-		repo.findOneBy.mockResolvedValueOnce(undefined);
+
+	it("remove: id inexistente → lanza y eliminar NO fue llamada.", async () => {
+		ordersRepo.buscarPorId.mockResolvedValueOnce(null);
 		await expect(service.remove(1)).rejects.toThrow(
 			new NotFoundException(`No existe el item con ID 1... Baka!`),
+		);
+		expect(ordersRepo.eliminar).not.toHaveBeenCalled();
+	});
+
+	it("update: lanza NotImplementedException.", async () => {
+		await expect(service.update(1, { cantidad: 5 })).rejects.toThrow(
+			NotImplementedException,
 		);
 	});
 });
